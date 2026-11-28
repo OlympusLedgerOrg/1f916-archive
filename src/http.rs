@@ -81,6 +81,9 @@ pub enum FetchError {
     /// The run's request budget is exhausted; stop cleanly without advancing
     /// the cursor.
     BudgetExhausted,
+    /// The run's byte budget is exhausted. Same handling as `BudgetExhausted`;
+    /// a separate variant so the workflow log says which bound stopped the run.
+    ByteBudgetExhausted,
 }
 
 impl std::fmt::Display for FetchError {
@@ -89,6 +92,7 @@ impl std::fmt::Display for FetchError {
             FetchError::NotFound => write!(f, "404 not found"),
             FetchError::Failed(m) => write!(f, "{m}"),
             FetchError::BudgetExhausted => write!(f, "request budget exhausted"),
+            FetchError::ByteBudgetExhausted => write!(f, "byte budget exhausted"),
         }
     }
 }
@@ -105,6 +109,15 @@ pub struct Limits {
     pub max_retry_after: Duration,
     /// Total requests this process may issue.
     pub request_budget: u32,
+    /// Total response-body bytes this process may receive. Checked before each
+    /// request, so a run can overshoot by at most one body (`max_body_bytes`).
+    ///
+    /// Every byte received becomes a packet, and every packet of a run lands in
+    /// one commit that `scripts/commit-capture.sh` caps in size. A request count
+    /// alone does not bound that: 400 requests of large threads produced a
+    /// ~110 MB capture the commit step could never land, and the run was refused
+    /// every hour from then on.
+    pub byte_budget: u64,
 }
 
 impl Default for Limits {
@@ -117,6 +130,7 @@ impl Default for Limits {
             max_attempts: 4,
             max_retry_after: Duration::from_secs(300),
             request_budget: 400,
+            byte_budget: 16 * 1024 * 1024,
         }
     }
 }
@@ -127,6 +141,7 @@ pub struct Client {
     limits: Limits,
     last_request: Option<Instant>,
     spent: u32,
+    received: u64,
     rng: u64,
 }
 
@@ -153,6 +168,7 @@ impl Client {
             limits,
             last_request: None,
             spent: 0,
+            received: 0,
             rng: seed(),
         }
     }
@@ -160,6 +176,11 @@ impl Client {
     /// Requests issued so far.
     pub fn spent(&self) -> u32 {
         self.spent
+    }
+
+    /// Response-body bytes received so far.
+    pub fn received(&self) -> u64 {
+        self.received
     }
 
     /// Requests remaining in this process's budget.
@@ -171,6 +192,9 @@ impl Client {
     pub fn get(&mut self, url: &str, expect: Expect) -> Result<Fetched, FetchError> {
         if self.remaining() == 0 {
             return Err(FetchError::BudgetExhausted);
+        }
+        if self.received >= self.limits.byte_budget {
+            return Err(FetchError::ByteBudgetExhausted);
         }
         let mut attempt = 0u32;
         loop {
@@ -187,6 +211,9 @@ impl Client {
             let retry_delay = match outcome {
                 Ok(resp) => {
                     let f = self.finish(resp, url, expect, fetched_at_ms, started, attempt);
+                    if let Ok(ok) = &f {
+                        self.received = self.received.saturating_add(ok.body.len() as u64);
+                    }
                     return f;
                 }
                 Err(ureq::Error::Status(404, _)) => return Err(FetchError::NotFound),
@@ -395,6 +422,20 @@ mod tests {
         // Full jitter must actually vary, or a fleet of retries stays in lockstep.
         let samples: Vec<_> = (0..16).map(|_| c.backoff(3)).collect();
         assert!(samples.iter().any(|d| *d != samples[0]));
+    }
+
+    #[test]
+    fn byte_budget_is_enforced_before_any_request() {
+        let mut c = Client::new(Limits {
+            byte_budget: 0,
+            ..Limits::default()
+        });
+        match c.get("https://example.invalid/", Expect::Json) {
+            Err(FetchError::ByteBudgetExhausted) => {}
+            Err(e) => panic!("expected ByteBudgetExhausted, got {e}"),
+            Ok(_) => panic!("expected ByteBudgetExhausted, got Ok"),
+        }
+        assert_eq!(c.spent(), 0, "a refused request must not be counted");
     }
 
     #[test]

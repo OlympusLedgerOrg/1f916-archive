@@ -126,6 +126,13 @@ event 64, which is not a moderation event. A filtered page therefore contains
 verified from it. Capturing the complete log is what makes the chain checkable
 offline.
 
+The collector originally re-drained the whole log from `since=0` on every run.
+Once the log outgrew the 50-page drain cap, every run stopped at the same 50
+oldest pages and never reached the head. It now resumes from a committed
+`events_cursor`. The first run after that change starts at 0, so the archive's
+cumulative packets still hold the unfiltered log from its first event, split
+across capture sequences instead of repeated in each one.
+
 Separately, events 1–13 carry `prev_hash: null` and `hash: null` — the chain
 begins at event 14/15, where event 15's `prev_hash` is 64 zeroes. Anything before
 that point is unchained by the site's own construction.
@@ -177,7 +184,7 @@ path for a response that has never arrived.
 | new comments reported (§3) | re-fetch exactly the posts whose `post_id` appeared on comment rows this window |
 | moderated posts invisible (§5) | integer id sweep: probe known gaps, then probe forward past the highest known id until a run of 404s |
 | deletions untombstoned (§5) | a 404 below the highest-known-present id is recorded as confirmed absence; above it, never cached |
-| chain spans kinds (§6) | capture `/api/events?since=0` unfiltered |
+| chain spans kinds (§6) | capture `/api/events` unfiltered, resuming from a committed cursor; the cumulative packet set carries the log from `since=0` |
 | attest pages (§7) | read the coverage counters after each capture; warn loudly if either chain was only partly covered, rather than storing a prefix in silence |
 
 None of this makes the archive complete. It makes the *incompleteness* bounded
