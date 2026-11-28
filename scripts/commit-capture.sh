@@ -32,10 +32,16 @@ HEADLINE="${1:?usage: commit-capture.sh <headline>}"
 REPO="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is not set}"
 BRANCH="${CAPTURE_BRANCH:-main}"
 
-# A capture is ~100 files and ~2 MB, so ~2.9 MB once base64-encoded. This ceiling
-# is far above that and far below anything the API would refuse: it exists to turn
-# a runaway capture into a loud failure rather than a rejected request whose cause
-# has to be guessed at from a transport error.
+# This ceiling sits below anything the API would refuse: it turns a runaway
+# capture into a loud failure rather than a rejected request whose cause has to be
+# guessed at from a transport error.
+#
+# It is also what sizes each run. A commit carries the run's packets AND the new
+# version's full record index (~10 MB raw at 47k records, growing), so
+# scripts/byte-budget.sh derives the collector's --max-bytes from this number and
+# the current index. A capture bounded only by request count once reached ~110 MB
+# and was refused here every hour, landing nothing. If you change the ceiling,
+# change it there too.
 MAX_PAYLOAD_BYTES="${MAX_PAYLOAD_BYTES:-41943040}"
 
 need() { command -v "$1" >/dev/null || { echo "commit-capture: missing dependency: $1" >&2; exit 1; }; }

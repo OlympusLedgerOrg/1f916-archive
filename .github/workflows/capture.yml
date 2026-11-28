@@ -57,10 +57,17 @@ jobs:
           scripts/install-olympus-cli.sh "$RUNNER_TEMP/olympus-cli"
           echo "$RUNNER_TEMP/olympus-cli/bin" >> "$GITHUB_PATH"
 
+      # The run's packets must fit in the one commit that carries them, beside the
+      # new full index. See scripts/byte-budget.sh for the arithmetic.
+      - name: Size the byte budget to the commit ceiling
+        id: budget
+        run: echo "max_bytes=$(scripts/byte-budget.sh)" >> "$GITHUB_OUTPUT"
+
       - name: Capture
         run: |
           ./target/release/f916-collect collect \
-            --max-requests "${{ github.event.inputs.max_requests || '400' }}"
+            --max-requests "${{ github.event.inputs.max_requests || '400' }}" \
+            --max-bytes "${{ steps.budget.outputs.max_bytes }}"
 
       - name: Seal a manifest version
         id: seal

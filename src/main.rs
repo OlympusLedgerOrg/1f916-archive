@@ -65,6 +65,7 @@ COLLECT OPTIONS:
     --state <path>            State file               (default state/collector-state.json)
     --base <url>              API base                 (default https://1f916.ai)
     --max-requests <n>        Total request budget     (default 400)
+    --max-bytes <n>           Total body-byte budget   (default 16777216)
     --min-interval-ms <n>     Politeness delay         (default 600)
     --max-body-bytes <n>      Per-response cap         (default 16777216)
     --max-attempts <n>        Attempts per request     (default 4)
@@ -222,6 +223,7 @@ fn cmd_collect(a: &Args) -> Result<(), String> {
         min_interval: std::time::Duration::from_millis(a.num_or("min-interval-ms", 600u64)?),
         max_body_bytes: a.num_or("max-body-bytes", 16 * 1024 * 1024usize)?,
         max_attempts: a.num_or("max-attempts", 4u32)?.max(1),
+        byte_budget: a.num_or("max-bytes", 16 * 1024 * 1024u64)?,
         ..Limits::default()
     };
     let plan = Plan {
@@ -243,8 +245,9 @@ fn cmd_collect(a: &Args) -> Result<(), String> {
         // overwrite guard.
         let mut s = state::CollectorState::load(&state_file)?;
         s.changes_cursor = 0;
+        s.events_cursor = 0;
         s.save(&state_file)?;
-        println!("--initial: cursor reset to 0 (captured-id record retained)");
+        println!("--initial: changes and events cursors reset to 0 (captured-id record retained)");
     }
 
     let mut client = Client::new(limits);

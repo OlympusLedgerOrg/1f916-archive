@@ -34,6 +34,12 @@ pub struct CollectorState {
     /// `/api/changes` cursor. Advanced to `next_since`, never to `now`.
     #[serde(default)]
     pub changes_cursor: i64,
+    /// `/api/events` cursor, advanced to the last stored page's `next_since`.
+    /// Absent from state written before it existed, which reads as 0: the
+    /// first run after the upgrade drains from the start of the log, exactly as
+    /// every run used to.
+    #[serde(default)]
+    pub events_cursor: i64,
     /// Highest capture sequence known to have been committed.
     #[serde(default)]
     pub last_capture_seq: u64,

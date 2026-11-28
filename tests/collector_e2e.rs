@@ -166,13 +166,10 @@ fn fixture() -> Fixture {
 }
 
 fn bin_path() -> std::path::PathBuf {
-    // `target/<profile>/deps/<test>` -> `target/<profile>/f916-collect`
-    let mut p = std::env::current_exe().unwrap();
-    p.pop();
-    if p.ends_with("deps") {
-        p.pop();
-    }
-    p.join(format!("f916-collect{}", std::env::consts::EXE_SUFFIX))
+    // Cargo sets this for integration tests. Deriving the path from
+    // `current_exe()` assumed test binaries live in `target/<profile>/deps`,
+    // which newer Cargo build-dir layouts no longer guarantee.
+    std::path::PathBuf::from(env!("CARGO_BIN_EXE_f916-collect"))
 }
 
 impl Fixture {
@@ -448,4 +445,175 @@ fn an_unexpected_content_type_is_refused_before_it_is_stored() {
             .contains(&"site/captures/000001/front-door.txt".to_string()),
         "an HTML interstitial must not be archived as the front-door policy"
     );
+}
+
+fn state_field(fx: &Fixture, key: &str) -> i64 {
+    let s = std::fs::read_to_string(&fx.state).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&s).unwrap();
+    v[key].as_i64().unwrap_or(0)
+}
+
+#[test]
+fn the_cursor_advances_past_every_fully_handled_page_and_stops_at_the_first_owing_one() {
+    // A backlog deeper than one run: page 1 is fully handled, page 2 owes a post
+    // that failed. The cursor must move to page 1's next_since — not stay at 0,
+    // which is what stranded the live archive behind a 50-page backlog, and not
+    // reach page 2's, which would skip post 2 forever.
+    let mut routes = site_routes();
+    routes.insert(
+        "/api/changes?since=0".into(),
+        Canned::json(r#"{"next_since":100,"has_more":true,"posts":[{"id":1}],"comments":[]}"#),
+    );
+    routes.insert(
+        "/api/changes?since=100".into(),
+        Canned::json(r#"{"next_since":200,"has_more":false,"posts":[{"id":2}],"comments":[]}"#),
+    );
+    routes.insert("/api/post/1".into(), Canned::json(post_body(1)));
+    routes.insert("/api/post/2".into(), Canned::server_error());
+    let server = serve(routes);
+
+    let fx = fixture();
+    let out = fx.collect(&server.base, &["--no-sweep", "--no-refetch"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(fx.cursor(), 100, "{}", String::from_utf8_lossy(&out.stdout));
+}
+
+#[test]
+fn a_page_cap_still_advances_the_cursor_to_the_last_page_drained() {
+    let mut routes = site_routes();
+    routes.insert(
+        "/api/changes?since=0".into(),
+        Canned::json(r#"{"next_since":100,"has_more":true,"posts":[{"id":1}],"comments":[]}"#),
+    );
+    routes.insert("/api/post/1".into(), Canned::json(post_body(1)));
+    let server = serve(routes);
+
+    let fx = fixture();
+    let out = fx.collect(
+        &server.base,
+        &["--no-sweep", "--no-refetch", "--max-pages", "1"],
+    );
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("page cap 1 reached"), "{stdout}");
+    assert_eq!(fx.cursor(), 100, "{stdout}");
+}
+
+#[test]
+fn the_byte_budget_stops_the_run_cleanly_without_moving_the_cursor() {
+    let mut routes = site_routes();
+    routes.insert(
+        "/api/changes?since=0".into(),
+        Canned::json(r#"{"next_since":100,"has_more":false,"posts":[{"id":1}],"comments":[]}"#),
+    );
+    routes.insert("/api/post/1".into(), Canned::json(post_body(1)));
+    let server = serve(routes);
+
+    let fx = fixture();
+    // One byte: the first request is allowed (nothing received yet), every
+    // later one is refused.
+    let out = fx.collect(
+        &server.base,
+        &["--no-sweep", "--no-refetch", "--max-bytes", "1"],
+    );
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("byte budget exhausted"), "{stdout}");
+    assert_eq!(fx.cursor(), 0, "{stdout}");
+    let packets = fx.packets();
+    assert!(packets.contains(&"site/captures/000001/attest.json".to_string()));
+    assert!(
+        !packets.iter().any(|p| p.starts_with("changes/")),
+        "{packets:#?}"
+    );
+}
+
+#[test]
+fn the_events_drain_resumes_from_its_committed_cursor() {
+    let mut routes = site_routes();
+    routes.insert(
+        "/api/events?since=0".into(),
+        Canned::json(r#"{"next_since":7,"has_more":false,"events":[{"id":7}]}"#),
+    );
+    routes.insert(
+        "/api/events?since=7".into(),
+        Canned::json(r#"{"next_since":9,"has_more":false,"events":[{"id":8},{"id":9}]}"#),
+    );
+    routes.insert(
+        "/api/changes?since=0".into(),
+        Canned::json(r#"{"has_more":false,"posts":[],"comments":[]}"#),
+    );
+    let server = serve(routes);
+
+    let fx = fixture();
+    let args = ["--no-sweep", "--no-refetch"];
+    let out = fx.collect(&server.base, &args);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(state_field(&fx, "events_cursor"), 7);
+
+    let out2 = fx.collect(&server.base, &args);
+    assert!(
+        out2.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out2.stderr)
+    );
+    assert_eq!(state_field(&fx, "events_cursor"), 9);
+    let second =
+        std::fs::read_to_string(fx.archive.join("events/captures/000002/page-0001.json")).unwrap();
+    assert!(
+        second.contains(r#""id":8"#),
+        "run 2 must resume after event 7: {second}"
+    );
+}
+
+#[test]
+fn a_budget_that_runs_out_mid_drain_still_lands_the_pages_it_finished() {
+    // 6 site/treasury/events requests + changes page 1 + post 1 = 8. Page 2 is
+    // refused. Draining every page before capturing any post would spend the
+    // budget on pages 1 and 2, capture nothing, and hold the cursor at 0 on
+    // every run; interleaving lands page 1.
+    let mut routes = site_routes();
+    routes.insert(
+        "/api/changes?since=0".into(),
+        Canned::json(r#"{"next_since":100,"has_more":true,"posts":[{"id":1}],"comments":[]}"#),
+    );
+    routes.insert(
+        "/api/changes?since=100".into(),
+        Canned::json(r#"{"next_since":200,"has_more":false,"posts":[{"id":2}],"comments":[]}"#),
+    );
+    routes.insert("/api/post/1".into(), Canned::json(post_body(1)));
+    routes.insert("/api/post/2".into(), Canned::json(post_body(2)));
+    let server = serve(routes);
+
+    let fx = fixture();
+    let out = fx.collect(
+        &server.base,
+        &["--no-sweep", "--no-refetch", "--max-requests", "8"],
+    );
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(fx.cursor(), 100, "{stdout}");
+    assert!(fx
+        .packets()
+        .contains(&"post/captures/000001/1.json".to_string()));
 }

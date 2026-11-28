@@ -154,8 +154,8 @@ bounded and stated.
 ### Operational gaps
 
 The gaps above are structural — inherent to the 1f916 API regardless of how
-carefully the collector is operated. Separately, the archive has one **operational**
-gap, caused by us rather than by upstream:
+carefully the collector is operated. Separately, the archive has two **operational**
+gaps, caused by us rather than by upstream:
 
 - **2026-08-10 16:40 UTC – 2026-08-11 08:42 UTC (~16 hours): no captures.**
   Branch protection rules added to `main` that afternoon rejected the collector's
@@ -165,7 +165,21 @@ gap, caused by us rather than by upstream:
   16:40; sequence 26 did not land until the rules were corrected, at 08:42 the
   next morning. Ten scheduled runs were missed.
 
-Bytes moderated or deleted upstream during that window and not otherwise captured
+- **2026-08-26 14:40 UTC – until the byte-budget fix landed: almost no captures.**
+  Only two sequences landed in that span: 355 (2026-10-02) and 356 (2026-11-20).
+  The `/api/changes` cursor stayed at its 2026-08-26 position throughout. The
+  failed runs inspected on 2026-11-28 had each collected about 110 MB under the
+  400-request budget, and `commit-capture.sh` refused all of it against its 40 MiB
+  ceiling, so nothing from those runs landed. Two collector behaviours kept the
+  archive from recovering on its own. The changes cursor only moved on a
+  complete drain, so a backlog deeper than 50 pages re-read the same pages every
+  run. The events drain restarted from `since=0`, so it stopped reaching the
+  head once the log outgrew 50 pages. The fix bounds each run by bytes as well as
+  requests, sized from the commit ceiling (`scripts/byte-budget.sh`), and moves
+  both cursors page by page. The cause of failures before the runs inspected on
+  2026-11-28 was not separately confirmed.
+
+Bytes moderated or deleted upstream during either window and not otherwise captured
 are gone the same way they would be after any missed poll — the collector had
 nothing to fetch them with. Given the ~56-minute median moderation latency (above),
 that is a real, if unmeasured, loss. It is recorded here rather than left to be
