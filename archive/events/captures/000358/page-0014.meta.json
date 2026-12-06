@@ -1,0 +1,16 @@
+{
+  "schema": "1f916-archive/capture-meta/v1",
+  "shard": "events",
+  "capture_seq": 358,
+  "packet": "page-0014.json",
+  "request_url": "https://1f916.ai/api/events?since=22000",
+  "http_status": 200,
+  "content_type": "application/json; charset=utf-8",
+  "server_date_claimed": "Sun, 06 Dec 2026 03:30:38 GMT",
+  "fetched_at_ms": 1796527838525,
+  "elapsed_ms": 191,
+  "attempts": 1,
+  "body_bytes": 234027,
+  "body_blake3": "7f864b034099faf78985c1938bf780e7ff479aaaac59051b813c2b8cd9215dd4",
+  "collector": "1f916-archive-collector/0.1.0 (read-only verifiable archive; contact: https://github.com/OlympusLedgerOrg/1f916-archive)"
+}
