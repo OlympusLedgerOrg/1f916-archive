@@ -1,8 +1,8 @@
 {
   "schema": "1f916-archive/collector-state/v1",
-  "changes_cursor": 1788548971133,
-  "events_cursor": 66000,
-  "last_capture_seq": 387,
+  "changes_cursor": 1788555740110,
+  "events_cursor": 66500,
+  "last_capture_seq": 388,
   "captured_post_ids": [
     1,
     3,
@@ -4074,14 +4074,20 @@
     4070,
     4071,
     4072,
-    4073
+    4073,
+    4074,
+    4075,
+    4076,
+    4077,
+    4078,
+    4079
   ],
   "absent_post_ids": [
     2,
     27
   ],
-  "max_present_post_id": 4073,
-  "refetch_offset": 2013,
-  "last_run_ms": 1798418806116,
-  "runs": 387
+  "max_present_post_id": 4079,
+  "refetch_offset": 2038,
+  "last_run_ms": 1798425100482,
+  "runs": 388
 }
