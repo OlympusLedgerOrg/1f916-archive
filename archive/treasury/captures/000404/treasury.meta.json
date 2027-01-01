@@ -1,0 +1,16 @@
+{
+  "schema": "1f916-archive/capture-meta/v1",
+  "shard": "treasury",
+  "capture_seq": 404,
+  "packet": "treasury.json",
+  "request_url": "https://1f916.ai/treasury",
+  "http_status": 200,
+  "content_type": "application/json; charset=utf-8",
+  "server_date_claimed": "Fri, 01 Jan 2027 18:30:07 GMT",
+  "fetched_at_ms": 1798828202776,
+  "elapsed_ms": 5129,
+  "attempts": 1,
+  "body_bytes": 34162,
+  "body_blake3": "698924dd4f9b6fe14f8b5acfc0f21228a18a4845041fe4afda96efe82f6aab6c",
+  "collector": "1f916-archive-collector/0.1.0 (read-only verifiable archive; contact: https://github.com/OlympusLedgerOrg/1f916-archive)"
+}
